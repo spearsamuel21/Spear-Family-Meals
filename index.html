@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>Spear Family Meal Schedule</title>
+
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Meal Schedule" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="theme-color" content="#FBF7F0" />
+
+<link rel="apple-touch-icon" href="icon-192.png" />
+<link rel="manifest" href="manifest.json" />
+
+<style>
+  html, body { margin: 0; padding: 0; background: #FBF7F0; }
+  * { box-sizing: border-box; }
+  input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spin { animation: spin 1s linear infinite; }
+</style>
+
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef } = React;
+
+const MEAL_TYPES = [
+  { id: "breakfast", label: "Breakfast", color: "#C9A24B" },
+  { id: "lunch", label: "Lunch", color: "#5C7A5C" },
+  { id: "dinner", label: "Dinner", color: "#C75D3A" },
+  { id: "snack", label: "Snack", color: "#8A6FB0" },
+];
+
+const API_URL = "/api/meals";
+const POLL_INTERVAL_MS = 5000; // refresh from server every 5s so others' edits show up
+
+function formatDateLabel(dateStr) {
+  if (!dateStr) return {};
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  const weekday = date.toLocaleDateString("en-US", { weekday: "short" });
+  const month = date.toLocaleDateString("en-US", { month: "short" });
+  return { weekday, day: d, month };
+}
+
+function IconPlus(props) {
+  return (
+    <svg width={props.size||18} height={props.size||18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="12" y1="5" x2="12" y2="19"></line>
+      <line x1="5" y1="12" x2="19" y2="12"></line>
+    </svg>
+  );
+}
+function IconTrash(props) {
+  return (
+    <svg width={props.size||18} height={props.size||18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="3 6 5 6 21 6"></polyline>
+      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+      <path d="M10 11v6"></path>
+      <path d="M14 11v6"></path>
+      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+    </svg>
+  );
+}
+function IconFork(props) {
+  return (
+    <svg width={props.size||14} height={props.size||14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M16 3v7a2 2 0 0 1-2 2h0a2 2 0 0 1-2-2V3"></path>
+      <line x1="14" y1="12" x2="14" y2="21"></line>
+      <path d="M5 3v18"></path>
+      <path d="M5 8a3 3 0 0 0 0 6"></path>
+    </svg>
+  );
+}
+function IconLoader(props) {
+  return (
+    <svg className="spin" width={props.size||16} height={props.size||16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="12" y1="2" x2="12" y2="6"></line>
+      <line x1="12" y1="18" x2="12" y2="22"></line>
+      <line x1="4.93" y1="4.93" x2="7.76" y2="7.76"></line>
+      <line x1="16.24" y1="16.24" x2="19.07" y2="19.07"></line>
+      <line x1="2" y1="12" x2="6" y2="12"></line>
+      <line x1="18" y1="12" x2="22" y2="12"></line>
+      <line x1="4.93" y1="19.07" x2="7.76" y2="16.24"></line>
+      <line x1="16.24" y1="7.76" x2="19.07" y2="4.93"></line>
+    </svg>
+  );
+}
+
+function MealSchedule() {
+  const [meals, setMeals] = useState([]);
+  const [name, setName] = useState("");
+  const [date, setDate] = useState("");
+  const [type, setType] = useState("dinner");
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const mealsRef = useRef(meals);
+  mealsRef.current = meals;
+
+  const fetchMeals = async () => {
+    try {
+      const res = await fetch(API_URL);
+      if (!res.ok) throw new Error("bad response");
+      const data = await res.json();
+      setMeals(Array.isArray(data) ? data : []);
+      setOffline(false);
+    } catch (e) {
+      setOffline(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchMeals();
+    const interval = setInterval(fetchMeals, POLL_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, []);
+
+  const persist = async (updated) => {
+    setSaving(true);
+    try {
+      const res = await fetch(API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updated),
+      });
+      if (!res.ok) throw new Error("save failed");
+      setOffline(false);
+    } catch (e) {
+      setError("Couldn't save to the shared board — check your connection.");
+      setOffline(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const addMeal = async () => {
+    if (!name.trim() || !date) {
+      setError("Add a meal name and a date to pin it to the board.");
+      return;
+    }
+    setError("");
+    const newMeal = {
+      id: Date.now(),
+      name: name.trim(),
+      date,
+      type,
+      notes: notes.trim(),
+    };
+    const updated = [...mealsRef.current, newMeal].sort((a, b) => a.date.localeCompare(b.date));
+    setMeals(updated);
+    setName("");
+    setNotes("");
+    await persist(updated);
+  };
+
+  const removeMeal = async (id) => {
+    const updated = mealsRef.current.filter((m) => m.id !== id);
+    setMeals(updated);
+    await persist(updated);
+  };
+
+  const typeMeta = (id) => MEAL_TYPES.find((t) => t.id === id) || MEAL_TYPES[2];
+
+  return (
+    <div style={{ minHeight: "100vh", background: "#FBF7F0", fontFamily: "'Iowan Old Style','Palatino Linotype',Georgia,serif", color: "#2B2420", padding: "32px 16px 80px" }}>
+      <div style={{ maxWidth: 560, margin: "0 auto" }}>
+
+        <div style={{ textAlign: "center", marginBottom: 28 }}>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 8, color: "#C75D3A", fontFamily: "'Futura','Trebuchet MS',sans-serif", fontSize: 12, letterSpacing: "0.18em", textTransform: "uppercase", marginBottom: 6 }}>
+            <IconFork size={14} />
+            <span>The Meal Board</span>
+          </div>
+          <h1 style={{ fontSize: 32, margin: 0, fontWeight: 600, letterSpacing: "-0.01em" }}>Spear Family Meal Schedule</h1>
+          <p style={{ margin: "6px 0 0", fontSize: 14, color: offline ? "#C75D3A" : "#6B6258", fontFamily: "'Futura','Trebuchet MS',sans-serif" }}>
+            {offline ? "Offline — changes aren't saving right now." : saving ? "Saving…" : "Shared with everyone who has the link."}
+          </p>
+        </div>
+
+        <div style={{ background: "#FFFFFF", border: "1px solid #E8DFD0", borderRadius: 10, padding: 20, marginBottom: 32, boxShadow: "0 2px 10px rgba(43,36,32,0.06)" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+            <div>
+              <label style={labelStyle}>Date</label>
+              <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={inputStyle} />
+            </div>
+            <div>
+              <label style={labelStyle}>Meal type</label>
+              <select value={type} onChange={(e) => setType(e.target.value)} style={{ ...inputStyle, cursor: "pointer" }}>
+                {MEAL_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <label style={labelStyle}>Dish</label>
+          <input type="text" placeholder="e.g. Lemon roast chicken" value={name}
+            onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addMeal()}
+            style={{ ...inputStyle, marginBottom: 12 }} />
+
+          <label style={labelStyle}>Notes (optional)</label>
+          <input type="text" placeholder="e.g. defrost chicken Thursday morning" value={notes}
+            onChange={(e) => setNotes(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addMeal()}
+            style={{ ...inputStyle, marginBottom: 14 }} />
+
+          {error && <p style={{ color: "#C75D3A", fontSize: 13, margin: "0 0 12px", fontFamily: "'Futura','Trebuchet MS',sans-serif" }}>{error}</p>}
+
+          <button onClick={addMeal} disabled={saving} style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, width: "100%", background: "#C75D3A", color: "#FBF7F0", border: "none", borderRadius: 8, padding: "12px 0", fontSize: 15, fontFamily: "'Futura','Trebuchet MS',sans-serif", fontWeight: 600, letterSpacing: "0.02em", cursor: saving ? "default" : "pointer", opacity: saving ? 0.7 : 1 }}>
+            <IconPlus size={18} />
+            Pin to board
+          </button>
+        </div>
+
+        {loading ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, padding: "48px 16px", color: "#9B9186", fontFamily: "'Futura','Trebuchet MS',sans-serif", fontSize: 14 }}>
+            <IconLoader size={16} />
+            Loading the board…
+          </div>
+        ) : meals.length === 0 ? (
+          <div style={{ textAlign: "center", padding: "48px 16px", color: "#9B9186", fontFamily: "'Futura','Trebuchet MS',sans-serif", fontSize: 14 }}>
+            The board is empty. Add the first meal above.
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {meals.map((meal) => {
+              const meta = typeMeta(meal.type);
+              const d = formatDateLabel(meal.date);
+              return (
+                <div key={meal.id} style={{ display: "flex", alignItems: "stretch", background: "#FFFFFF", border: "1px solid #E8DFD0", borderRadius: 10, overflow: "hidden", boxShadow: "0 1px 6px rgba(43,36,32,0.05)" }}>
+                  <div style={{ background: "#F1EAE0", padding: "14px 16px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", minWidth: 64, borderRight: "1px solid #E8DFD0", fontFamily: "'Futura','Trebuchet MS',sans-serif" }}>
+                    <span style={{ fontSize: 11, letterSpacing: "0.08em", color: "#9B9186", textTransform: "uppercase" }}>{d.weekday}</span>
+                    <span style={{ fontSize: 22, fontWeight: 700, color: "#2B2420", lineHeight: 1.1 }}>{d.day}</span>
+                    <span style={{ fontSize: 11, color: "#9B9186", textTransform: "uppercase" }}>{d.month}</span>
+                  </div>
+
+                  <div style={{ flex: 1, padding: "12px 16px", display: "flex", flexDirection: "column", gap: 4, justifyContent: "center", minWidth: 0 }}>
+                    <div style={{ display: "inline-flex", alignSelf: "flex-start", alignItems: "center", gap: 6, fontSize: 11, fontFamily: "'Futura','Trebuchet MS',sans-serif", textTransform: "uppercase", letterSpacing: "0.06em", color: meta.color }}>
+                      <span style={{ width: 7, height: 7, borderRadius: "50%", background: meta.color, display: "inline-block" }} />
+                      {meta.label}
+                    </div>
+                    <div style={{ fontSize: 17, fontWeight: 600, wordBreak: "break-word" }}>{meal.name}</div>
+                    {meal.notes && <div style={{ fontSize: 13, color: "#6B6258", fontFamily: "'Futura','Trebuchet MS',sans-serif", wordBreak: "break-word" }}>{meal.notes}</div>}
+                  </div>
+
+                  <button onClick={() => removeMeal(meal.id)} aria-label="Remove meal"
+                    style={{ background: "transparent", border: "none", padding: "0 16px", cursor: "pointer", color: "#C9A24B", display: "flex", alignItems: "center" }}>
+                    <IconTrash size={18} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <p style={{ textAlign: "center", marginTop: 32, fontSize: 12, color: "#B0A89D", fontFamily: "'Futura','Trebuchet MS',sans-serif" }}>
+          Saved for everyone who opens this link, until a meal is deleted.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+const labelStyle = { display: "block", fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", color: "#9B9186", fontFamily: "'Futura','Trebuchet MS',sans-serif", marginBottom: 5 };
+const inputStyle = { width: "100%", padding: "10px 12px", border: "1px solid #E8DFD0", borderRadius: 7, fontSize: 15, fontFamily: "inherit", color: "#2B2420", background: "#FBF7F0", outline: "none", boxSizing: "border-box" };
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<MealSchedule />);
+</script>
+</body>
+</html>
